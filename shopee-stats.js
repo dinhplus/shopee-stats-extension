@@ -2,6 +2,18 @@
 (function() {
   'use strict';
 
+  // Bấm "Bắt Đầu" lần nữa khi lượt trước chưa xong sẽ inject lại script này:
+  // bỏ qua để không chạy hai chuỗi request song song.
+  if (window.__shopeeStatsExtRunning) {
+    console.log('⏳ Đang có một lượt thống kê chạy trên tab này, bỏ qua.');
+    return;
+  }
+  window.__shopeeStatsExtRunning = true;
+
+  function ketThucLuotChay() {
+    window.__shopeeStatsExtRunning = false;
+  }
+
   // Initialize variables
   var tongDonHang = 0;
   var tongTienTietKiem = 0;
@@ -23,16 +35,66 @@
   // Thống kê theo năm
   var thongKeTheoNam = {};
 
+  // Đơn không có thời gian (thiếu shipping.tracking_info.ctime): vẫn tính vào tổng,
+  // gom riêng ở đây để tổng các năm + nhóm này khớp với tổng toàn bộ.
+  var khongRoThoiGian = { tongTien: 0, donHang: 0, sanPham: 0, tienChuaGiam: 0 };
+
+  // Mô tả phản hồi API để chẩn đoán lỗi: chỉ vị trí trang, mã lỗi và tên các trường,
+  // không chứa dữ liệu đơn hàng.
+  function moTaPhanHoi(responseText, httpStatus) {
+    var phanHoi = null;
+    try {
+      phanHoi = JSON.parse(responseText);
+    } catch (e) {
+      // Không phải JSON (vd: trang lỗi HTML)
+    }
+    var data = phanHoi && typeof phanHoi === 'object' ? phanHoi.data : undefined;
+    return {
+      offset: offset,
+      limit: si,
+      soDonDaXuLy: tongDonHang,
+      httpStatus: httpStatus,
+      laJSON: phanHoi !== null,
+      error: phanHoi && typeof phanHoi === 'object' ? phanHoi.error : undefined,
+      error_msg: phanHoi && typeof phanHoi === 'object' ? phanHoi.error_msg : undefined,
+      topKeys: phanHoi && typeof phanHoi === 'object' ? Object.keys(phanHoi) : [],
+      dataKeys: data && typeof data === 'object' ? Object.keys(data) : [],
+      next_offset: data && typeof data === 'object' ? data.next_offset : undefined
+    };
+  }
+
+  // Offset của trang tiếp theo, hoặc -1 nếu đã hết.
+  // - Trang rỗng luôn là trang cuối (đảm bảo vòng lặp dừng).
+  // - Shopee trả data.next_offset (-1 khi hết): dùng nó, miễn là nó tiến lên phía trước.
+  // - Không có next_offset: đoán như cũ, trang đủ `si` đơn thì còn trang sau.
+  function viTriTrangTiepTheo(duLieu, soDonTrongTrang) {
+    if (soDonTrongTrang === 0) return -1;
+    if (typeof duLieu.next_offset === 'number') {
+      return duLieu.next_offset > offset ? duLieu.next_offset : -1;
+    }
+    return soDonTrongTrang >= si ? offset + si : -1;
+  }
+
   function xemBaoCaoThongKe() {
     var orders = [];
     var xhttp = new XMLHttpRequest();
     xhttp.onreadystatechange = function () {
       if (this.readyState == 4 && this.status == 200) {
         try {
-          orders = JSON.parse(this.responseText)['data']['details_list'];
-          
+          var phanHoi = JSON.parse(this.responseText);
+          // Lỗi từ API (vd: chưa đăng nhập) vẫn có thể trả HTTP 200: báo lỗi, không coi là 0 đơn
+          if (!phanHoi || phanHoi.error || !phanHoi.data) {
+            throw new Error(
+              'Shopee API trả lỗi ' + (phanHoi && phanHoi.error) +
+              (phanHoi && phanHoi.error_msg ? ': ' + phanHoi.error_msg : '')
+            );
+          }
+          // Trang rỗng ở cuối danh sách không có trường details_list
+          orders = phanHoi.data.details_list || [];
+          var offsetTiepTheo = viTriTrangTiepTheo(phanHoi.data, orders.length);
+
           tongDonHang += orders.length;
-          trangThaiDonHangConKhong = orders.length >= si;
+          trangThaiDonHangConKhong = offsetTiepTheo !== -1;
           
           // Thời gian hiện tại
           var now = new Date();
@@ -62,8 +124,14 @@
               });
             });
             
-            // Bỏ qua thống kê theo thời gian nếu không có thông tin shipping
-            if (!orderTime) return;
+            // Không có thời gian: không xếp được vào tháng/năm, gom vào nhóm riêng
+            if (!orderTime) {
+              khongRoThoiGian.tongTien += tongTienDonHang;
+              khongRoThoiGian.donHang += 1;
+              khongRoThoiGian.sanPham += soSanPhamDonHang;
+              khongRoThoiGian.tienChuaGiam += tongTienChuaGiamDonHang;
+              return;
+            }
 
             var orderYear = orderTime.getFullYear();
             
@@ -130,9 +198,9 @@
             thongKeTheoNam[orderYear].months[orderMonth].tienChuaGiam += tongTienChuaGiamDonHang;
           });
           
-          offset += si;
           if (trangThaiDonHangConKhong) {
-            console.log('Đã thống kê được: ' + tongDonHang + ' đơn hàng. Đang lấy thêm dữ liệu....');
+            offset = offsetTiepTheo;
+            console.log('Đã thống kê được: ' + tongDonHang + ' đơn hàng (trang tiếp theo: offset ' + offset + '). Đang lấy thêm dữ liệu....');
             
             // Send progress update to popup
             try {
@@ -162,29 +230,43 @@
                   tongSanPhamDaMua: tongSanPhamDaMua,
                   thongKeTheoThang: thongKeTheoThang,
                   thongKeTheoNam: thongKeTheoNam,
+                  khongRoThoiGian: khongRoThoiGian,
                   tongtienhangchuagiam: tongtienhangchuagiam
                 }
               });
             } catch (e) {
               // Extension context might be invalid
             }
+            ketThucLuotChay();
           }
         } catch (error) {
-          console.error('Error processing orders:', error);
+          var chiTiet = moTaPhanHoi(this.responseText, this.status);
+          // Thông báo lỗi của JSON.parse trích nguyên văn một đoạn phản hồi (= dữ liệu đơn hàng):
+          // thay bằng câu cố định. laJSON: false trong chiTiet đã đủ để chẩn đoán.
+          var laLoiJSON = error instanceof SyntaxError;
+          var thongBaoLoi = laLoiJSON ? 'Shopee trả về dữ liệu không đọc được (không phải JSON).' : error.message;
+          console.error('Error processing orders:', laLoiJSON ? thongBaoLoi : error);
+          console.error('Chi tiết phản hồi API:', chiTiet);
+          ketThucLuotChay();
           try {
             chrome.runtime.sendMessage({
               type: 'error',
-              message: error.message
+              message: thongBaoLoi,
+              details: chiTiet
             });
           } catch (e) {
             // Extension context might be invalid
           }
         }
       } else if (this.readyState == 4 && this.status !== 200) {
-        console.error('Failed to fetch orders. Status:', this.status);
+        // status 0 = lỗi mạng hoặc hết thời gian chờ (xhttp.timeout)
+        var chiTietLoi = moTaPhanHoi(this.responseText, this.status);
+        console.error('Failed to fetch orders. Status:', this.status, chiTietLoi);
+        ketThucLuotChay();
         try {
           chrome.runtime.sendMessage({
             type: 'error',
+            details: chiTietLoi,
             message: 'Không thể lấy dữ liệu. Vui lòng đảm bảo bạn đã đăng nhập Shopee.'
           });
         } catch (e) {
@@ -198,6 +280,7 @@
       'https://shopee.vn/api/v4/order/get_order_list?list_type=3&offset=' + offset + '&limit=' + si,
       true,
     );
+    xhttp.timeout = 30000;
     xhttp.send();
   }
 
@@ -293,6 +376,14 @@
       console.log('   🎉 Tiết kiệm: %c' + pxgPrice(tietKiemNam) + ' vnđ', 'color: #4caf50;');
       console.log('');
     });
+
+    if (khongRoThoiGian.donHang > 0) {
+      console.log('%c❔ KHÔNG RÕ THỜI GIAN:', 'font-size: 18px; color: #ff9800; font-weight: bold;');
+      console.log('   💰 Chi tiêu: %c' + pxgPrice(khongRoThoiGian.tongTien) + ' vnđ', 'color: #f44336; font-weight: bold;');
+      console.log('   📦 Đơn hàng: ' + pxgPrice(khongRoThoiGian.donHang) + ' đơn');
+      console.log('   🛍️ Sản phẩm: ' + pxgPrice(khongRoThoiGian.sanPham) + ' sản phẩm');
+      console.log('');
+    }
     console.log('\n');
   }
 

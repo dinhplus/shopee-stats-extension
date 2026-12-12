@@ -1,13 +1,14 @@
 {
   "name": "shopee-stats-extension",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Extension Chrome giúp bạn xem thống kê chi tiêu trên Shopee theo thời gian và theo năm",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "test": "npm run build && node --test \"tests/*.test.mjs\""
   },
   "keywords": [
     "shopee",

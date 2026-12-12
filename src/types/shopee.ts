@@ -66,6 +66,8 @@ export interface Statistics {
     '1_nam': TimeBasedStats;
   };
   thongKeTheoNam: YearBasedStats;
+  /** Orders with no timestamp: in the totals, but not in any month/year. Absent in stats saved by ≤ 2.0.1. */
+  khongRoThoiGian?: TimeBasedStats;
 }
 
 // Message Types

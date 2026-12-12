@@ -1,39 +1,56 @@
-console.log("🌉 [Bridge] Bridge script loaded in ISOLATED world");
-
-// Helper to safely send messages
-function safeSendMessage(message) {
-  if (!chrome.runtime?.id) {
-    console.warn("🌉 [Bridge] Extension context invalidated, skipping message");
+(function () {
+  // Inject lại (bấm "Bắt Đầu" nhiều lần trên cùng tab) không được đăng ký thêm listener,
+  // nếu không mỗi message sẽ bị xử lý nhiều lần.
+  if (window.__shopeeStatsBridgeLoaded) {
+    console.log("🌉 [Bridge] Already loaded in this tab, skipping");
     return;
   }
-  
-  try {
-    chrome.runtime.sendMessage(message).catch(err => {
-      if (err.message?.includes('Extension context invalidated')) {
-        console.warn("🌉 [Bridge] Extension reloaded, stopping message forwarding");
-      } else {
-        console.error("🌉 [Bridge] Error sending message:", err);
-      }
-    });
-  } catch (err) {
-    console.error("🌉 [Bridge] Unexpected error:", err);
-  }
-}
+  window.__shopeeStatsBridgeLoaded = true;
 
-window.addEventListener("message", e => {
-  if (e.source !== window) return;
-  console.log("🌉 [Bridge] Received message from MAIN world:", e.data);
-  
-  if (e.data.type === "SHOPEE_STATS_COMPLETE") {
-    console.log("🌉 [Bridge] Forwarding COMPLETE to popup...");
-    safeSendMessage({ type: "complete", data: e.data.data });
-  } else if (e.data.type === "SHOPEE_STATS_ERROR") {
-    console.log("🌉 [Bridge] Forwarding ERROR to popup...");
-    safeSendMessage({ type: "error", message: e.data.message });
-  } else if (e.data.type === "SHOPEE_STATS_PROGRESS") {
-    console.log("🌉 [Bridge] Forwarding PROGRESS to popup...");
-    safeSendMessage({ type: "progress", message: e.data.message });
-  }
-});
+  console.log("🌉 [Bridge] Bridge script loaded in ISOLATED world");
 
-console.log("🌉 [Bridge] Ready to forward messages");
+  // Ghi trạng thái vào chrome.storage.local thay vì gửi thẳng cho popup:
+  // popup đóng khi người dùng click ra ngoài, còn storage thì popup đọc lại được khi mở.
+  function saveState(state) {
+    if (!chrome.runtime?.id) {
+      console.warn("🌉 [Bridge] Extension context invalidated, skipping update");
+      return;
+    }
+
+    try {
+      chrome.storage.local.set(state).catch(err => {
+        console.error("🌉 [Bridge] Error saving state:", err);
+      });
+    } catch (err) {
+      console.error("🌉 [Bridge] Unexpected error:", err);
+    }
+  }
+
+  window.addEventListener("message", e => {
+    if (e.source !== window || !e.data) return;
+
+    const now = Date.now();
+    switch (e.data.type) {
+      case "SHOPEE_STATS_PROGRESS":
+        console.log("🌉 [Bridge] Progress:", e.data.message);
+        saveState({ isLoading: true, loadingProgress: e.data.message, loadingUpdatedAt: now });
+        break;
+      case "SHOPEE_STATS_COMPLETE":
+        console.log("🌉 [Bridge] Complete, saving statistics");
+        saveState({ shopeeStats: e.data.data, isLoading: false, loadingProgress: "", loadingUpdatedAt: now });
+        break;
+      case "SHOPEE_STATS_ERROR":
+        console.error("🌉 [Bridge] Error:", e.data.message, e.data.details);
+        saveState({
+          lastError: e.data.message,
+          lastErrorDetails: e.data.details ?? null,
+          isLoading: false,
+          loadingProgress: "",
+          loadingUpdatedAt: now
+        });
+        break;
+    }
+  });
+
+  console.log("🌉 [Bridge] Ready");
+})();

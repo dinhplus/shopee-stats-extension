@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import type { Statistics } from '@/types/shopee';
 import { formatPrice, getSpendingAssessment } from '@/utils/format';
+import { STORAGE_KEYS, isLoadingStale } from '@/utils/loading-state';
 import './Popup.css';
 
 type Status = 'idle' | 'loading' | 'success' | 'error';
@@ -8,7 +9,12 @@ type Status = 'idle' | 'loading' | 'success' | 'error';
 interface Message {
   text: string;
   type: 'success' | 'error';
+  /** Diagnostics from the content script (request offset, HTTP status, API field names). */
+  details?: unknown;
 }
+
+const INTERRUPTED_ERROR =
+  'Quá trình thống kê bị gián đoạn (tab Shopee đã bị đóng hoặc tải lại). Vui lòng thử lại.';
 
 export const Popup: React.FC = () => {
   const [status, setStatus] = useState<Status>('idle');
@@ -29,26 +35,72 @@ export const Popup: React.FC = () => {
     });
   };
 
-  // Load saved statistics and state on mount
-  useEffect(() => {
-    chrome.storage.local.get(['shopeeStats', 'isLoading', 'loadingProgress'], (result) => {
-      if (result.shopeeStats) {
-        setStatistics(result.shopeeStats as Statistics);
-        setStatus('success');
-      }
-      if (result.isLoading) {
-        setStatus('loading');
-        setProgress((result.loadingProgress as string) || '');
-      }
-    });
+  // chrome.storage.local is the single source of truth: the bridge content script writes
+  // progress and results there, so a run keeps going (and its result is kept) while the
+  // popup is closed. The popup only reads it and re-renders when it changes.
+  const syncFromStorage = useCallback(async () => {
+    const saved = await chrome.storage.local.get([...STORAGE_KEYS]);
+
+    if (saved.isLoading && isLoadingStale(saved.loadingUpdatedAt, Date.now())) {
+      // Fires storage.onChanged, which runs this again with the cleared state.
+      await chrome.storage.local.set({
+        isLoading: false,
+        loadingProgress: '',
+        lastError: INTERRUPTED_ERROR,
+        lastErrorDetails: null,
+      });
+      return;
+    }
+
+    if (saved.isLoading) {
+      setStatus('loading');
+      setProgress((saved.loadingProgress as string) || '');
+      setStatistics(null);
+      setMessage(null);
+    } else if (saved.shopeeStats) {
+      setStatus('success');
+      setStatistics(saved.shopeeStats as Statistics);
+    } else if (saved.lastError) {
+      console.error('❌ [Popup] Lỗi:', saved.lastError, saved.lastErrorDetails ?? '');
+      setStatus('error');
+      setStatistics(null);
+      setMessage({ text: '❌ Lỗi: ' + saved.lastError, type: 'error', details: saved.lastErrorDetails });
+    } else {
+      setStatus('idle');
+      setStatistics(null);
+    }
   }, []);
+
+  useEffect(() => {
+    const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
+      if (areaName !== 'local' || !STORAGE_KEYS.some((key) => key in changes)) return;
+      // Errors are logged by syncFromStorage (also when the popup reopens on a saved error)
+      if (changes.loadingProgress?.newValue) {
+        console.log('📨 [Popup] Tiến độ:', changes.loadingProgress.newValue);
+      }
+      if (changes.shopeeStats?.newValue) {
+        console.log('✅ [Popup] Nhận được kết quả:', changes.shopeeStats.newValue);
+      }
+      void syncFromStorage();
+    };
+    chrome.storage.onChanged.addListener(onStorageChanged);
+    void syncFromStorage();
+    return () => chrome.storage.onChanged.removeListener(onStorageChanged);
+  }, [syncFromStorage]);
+
+  // If the run dies while the popup is open, no storage change arrives: re-check periodically.
+  useEffect(() => {
+    if (status !== 'loading') return;
+    const timer = setInterval(() => void syncFromStorage(), 5000);
+    return () => clearInterval(timer);
+  }, [status, syncFromStorage]);
 
   const handleStartStats = async () => {
     try {
       // Get active tab
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
-      if (!tab.id) {
+      if (!tab?.id) {
         throw new Error('Không thể xác định tab hiện tại');
       }
 
@@ -61,54 +113,14 @@ export const Popup: React.FC = () => {
         return;
       }
 
-      // Reset state
-      setStatus('loading');
+      // Drop the previous result, then mark the run as started (storage.onChanged updates the UI)
       setMessage(null);
-      setProgress('');
-      setStatistics(null);
-      
-      // Save loading state to storage
-      chrome.storage.local.set({ isLoading: true, loadingProgress: '' });
-      
+      await chrome.storage.local.remove(['shopeeStats', 'lastError', 'lastErrorDetails']);
+      await chrome.storage.local.set({ isLoading: true, loadingProgress: '', loadingUpdatedAt: Date.now() });
+
       console.log('🚀 [Popup] Bắt đầu thống kê...');
 
-      // Listen for messages
-      const messageListener = (request: any) => {
-        console.log('📨 [Popup] Received message:', request.type, request);
-        if (request.type === 'progress') {
-          setProgress(request.message);
-          chrome.storage.local.set({ loadingProgress: request.message });
-        } else if (request.type === 'complete') {
-          console.log('✅ [Popup] Nhận được kết quả:', request.data);
-          console.log('📊 [Popup] Data structure:', {
-            tongDonHang: request.data?.tongDonHang,
-            hasThongKeTheoThang: !!request.data?.thongKeTheoThang,
-            hasThongKeTheoNam: !!request.data?.thongKeTheoNam
-          });
-          setStatus('success');
-          setStatistics(request.data);
-          // Save to storage and clear loading state
-          chrome.storage.local.set({ 
-            shopeeStats: request.data,
-            isLoading: false,
-            loadingProgress: ''
-          });
-          chrome.runtime.onMessage.removeListener(messageListener);
-        } else if (request.type === 'error') {
-          console.error('❌ [Popup] Nhận được lỗi:', request.message);
-          setStatus('error');
-          setMessage({
-            text: '❌ Lỗi: ' + request.message,
-            type: 'error'
-          });
-          chrome.storage.local.set({ isLoading: false, loadingProgress: '' });
-          chrome.runtime.onMessage.removeListener(messageListener);
-        }
-      };
-
-      chrome.runtime.onMessage.addListener(messageListener);
-
-      // Inject bridge script first (ISOLATED world - có chrome APIs)
+      // Inject bridge script first (ISOLATED world - có chrome APIs, ghi kết quả vào storage)
       console.log('💉 [Popup] Injecting bridge script into tab:', tab.id);
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -128,12 +140,7 @@ export const Popup: React.FC = () => {
 
     } catch (error) {
       console.error('❌ [Popup] Error:', error);
-      setStatus('error');
-      setMessage({
-        text: '❌ Có lỗi xảy ra: ' + (error as Error).message,
-        type: 'error'
-      });
-      chrome.storage.local.set({ isLoading: false, loadingProgress: '' });
+      await chrome.storage.local.set({ isLoading: false, loadingProgress: '', lastError: (error as Error).message });
     }
   };
 
@@ -143,7 +150,7 @@ export const Popup: React.FC = () => {
     setStatus('idle');
     setMessage(null);
     setProgress('');
-    chrome.storage.local.remove(['shopeeStats', 'isLoading', 'loadingProgress']);
+    chrome.storage.local.remove([...STORAGE_KEYS]);
   };
 
   return (
@@ -177,6 +184,12 @@ export const Popup: React.FC = () => {
               {message && (
                 <div className={`message ${message.type}`}>
                   {message.text}
+                  {message.details != null && (
+                    <details className="message-details">
+                      <summary>Chi tiết lỗi</summary>
+                      <pre>{JSON.stringify(message.details, null, 2)}</pre>
+                    </details>
+                  )}
                 </div>
               )}
             </>
@@ -284,6 +297,19 @@ export const Popup: React.FC = () => {
                       </div>
                     );
                   })}
+                {statistics.khongRoThoiGian && statistics.khongRoThoiGian.donHang > 0 && (
+                  <div className="year-item-wrapper">
+                    <div className="year-item">
+                      <div className="year-label">❔ Không rõ thời gian</div>
+                      <div className="year-data">
+                        <span>{formatPrice(statistics.khongRoThoiGian.tongTien)} đ</span>
+                        <span className="year-meta">{statistics.khongRoThoiGian.donHang} đơn • {statistics.khongRoThoiGian.sanPham} sp</span>
+                      </div>
+                      {/* No months to expand: invisible button keeps the amount aligned with the year rows */}
+                      <span className="btn-detail" style={{ visibility: 'hidden' }} aria-hidden="true">▼ Chi tiết</span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>

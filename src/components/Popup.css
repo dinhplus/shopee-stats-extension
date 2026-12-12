@@ -136,6 +136,23 @@ body {
   flex-shrink: 0;
 }
 
+.message-details {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.message-details summary {
+  cursor: pointer;
+}
+
+.message-details pre {
+  margin: 6px 0 0;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 11px;
+}
+
 .footer {
   background: #f8f9fa;
   padding: 16px;

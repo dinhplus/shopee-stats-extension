@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Shopee Thống Kê Chi Tiêu",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Xem thống kê chi tiêu trên Shopee theo thời gian và theo năm. Extension không chính thức, không liên kết với Shopee.",
   "author": "Dinh Plus",
   "homepage_url": "https://chromewebstore.google.com/detail/shopee-th%E1%BB%91ng-k%C3%AA-chi-ti%C3%AAu/mbpbbkeifjkjmdgmknellebphomoogcj",
