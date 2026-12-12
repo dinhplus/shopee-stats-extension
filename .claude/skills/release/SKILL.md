@@ -26,6 +26,10 @@ Target: `$ARGUMENTS` (default `patch`). Stop and report at the first failing ste
    - `permissions` / `host_permissions` changed → update `PRIVACY_POLICY.md` ("Permissions Used" + date)
    - user-visible features changed → update `STORE_LISTING.md` and `README.md`
    - nothing obfuscated, no remote code, no network requests except to shopee.vn
+   - the privacy policy URL in the dashboard (`STORE_LISTING.md` → "Privacy Policy URL") returns 200 **after**
+     the release is merged and pushed: `curl -s -o /dev/null -w "%{http_code}" <url>`. The repo's default branch
+     is `master`; a `blob/main/...` link is a 404 and can get the update rejected
+   - the dashboard's Privacy tab (data usage, single purpose) still matches `PRIVACY_POLICY.md`
 
 5. **Package.** Run `./package-extension.sh`, then `unzip -l shopee-stats-extension.zip`. Expect
    `manifest.json` at the root, plus `content/bridge.js`, `content/content.js`, `content/xlsx-writer.js`, `assets/`, `icons/`

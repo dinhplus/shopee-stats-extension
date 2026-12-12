@@ -56,7 +56,7 @@ Phân tích chi tiêu Shopee của bạn theo thời gian: 1 tháng, 3 tháng, 6
 ### 🔗 Links:
 - GitHub: https://github.com/dinhplus/shopee-stats-extension
 - Issues: https://github.com/dinhplus/shopee-stats-extension/issues
-- Privacy Policy: https://github.com/dinhplus/shopee-stats-extension/blob/main/PRIVACY_POLICY.md
+- Privacy Policy: https://github.com/dinhplus/shopee-stats-extension/blob/master/PRIVACY_POLICY.md
 
 ### ⭐ Support:
 Nếu thấy hữu ích, hãy chia sẻ với bạn bè nhé! 😊
@@ -78,7 +78,7 @@ Vietnamese (vi)
 5. Popup hiển thị thống kê theo năm
 
 ## Privacy Policy URL
-https://github.com/dinhplus/shopee-stats-extension/blob/main/PRIVACY_POLICY.md
+https://github.com/dinhplus/shopee-stats-extension/blob/master/PRIVACY_POLICY.md
 
 ## Support URL
 https://github.com/dinhplus/shopee-stats-extension/issues
