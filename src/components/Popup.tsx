@@ -157,6 +157,9 @@ export const Popup: React.FC = () => {
 
     } catch (error) {
       console.error('❌ [Popup] Error:', error);
+      // Shown directly too: if it failed before the saved stats were cleared, the results view
+      // stays up and would hide the stored error.
+      setMessage({ text: '❌ Lỗi: ' + (error as Error).message, type: 'error' });
       await chrome.storage.local.set({ isLoading: false, loadingProgress: '', lastError: (error as Error).message });
     }
   };
@@ -234,6 +237,13 @@ export const Popup: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* e.g. "open Shopee first" after clicking Xuất Excel on another tab */}
+            {message && (
+              <div className={`message ${message.type} stats-message`}>
+                {message.text}
+              </div>
+            )}
 
             {lastExport && (
               <div className={`export-result ${lastExport.ok ? 'ok' : 'fail'}`}>

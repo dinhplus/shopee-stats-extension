@@ -243,6 +243,11 @@ body {
   background: #fff5f2;
 }
 
+.stats-message {
+  margin: -6px 0 14px;
+  font-size: 12px;
+}
+
 .export-result {
   margin: -6px 0 14px;
   padding: 8px 10px;
