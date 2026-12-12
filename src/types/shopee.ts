@@ -7,6 +7,7 @@ export interface ShopeeOrderResponse {
 
 export interface ShopeeOrder {
   info_card: {
+    order_id?: number;
     final_total: number;
     order_list_cards: OrderListCard[];
   };
@@ -18,6 +19,7 @@ export interface ShopeeOrder {
 }
 
 export interface OrderListCard {
+  shop_info?: { shop_name?: string };
   product_info: {
     item_groups: ItemGroup[];
   };
@@ -28,8 +30,15 @@ export interface ItemGroup {
 }
 
 export interface OrderItem {
+  /** Unit price (same value as item_price). */
   order_price: number;
+  /** Unit price after product discount. */
+  item_price?: number;
+  /** Unit list price; sometimes missing or 0. */
+  price_before_discount?: number;
   amount: number;
+  name?: string;
+  model_name?: string;
 }
 
 // Statistics Types
@@ -68,6 +77,8 @@ export interface Statistics {
   thongKeTheoNam: YearBasedStats;
   /** Orders with no timestamp: in the totals, but not in any month/year. Absent in stats saved by ≤ 2.0.1. */
   khongRoThoiGian?: TimeBasedStats;
+  /** When the run finished (ms). Absent in stats saved by ≤ 2.0.1. */
+  thoiDiemChay?: number;
 }
 
 // Message Types

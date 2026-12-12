@@ -14,16 +14,23 @@ const PRICE = 100000; // Shopee API prices are × 100000
 const DAY = 86400;
 const nowSec = Math.floor(Date.now() / 1000);
 
-/** One order. `ctime` null + shape lets you model orders with no timestamp. */
-function order(finalTotal, items, ctime, shippingShape = 'full') {
-  const o = {
-    info_card: {
-      final_total: finalTotal * PRICE,
-      order_list_cards: [{
-        product_info: { item_groups: [{ items: items.map(([price, amount]) => ({ order_price: price * PRICE, amount })) }] },
-      }],
-    },
+/**
+ * One order, shaped like Shopee's get_order_list. Each item is [unitPrice, amount, listPrice?, name?, model?]:
+ * item_price = order_price = unit price; price_before_discount only when listPrice is given.
+ * `ctime` null + shippingShape lets you model orders with no timestamp.
+ */
+function order(finalTotal, items, ctime, shippingShape = 'full', { orderId, shopName } = {}) {
+  const toItem = ([price, amount, listPrice, name, model]) => {
+    const it = { item_price: price * PRICE, order_price: price * PRICE, amount };
+    if (listPrice !== undefined) it.price_before_discount = listPrice * PRICE;
+    if (name !== undefined) it.name = name;
+    if (model !== undefined) it.model_name = model;
+    return it;
   };
+  const card = { product_info: { item_groups: [{ items: items.map(toItem) }] } };
+  if (shopName !== undefined) card.shop_info = { shop_name: shopName };
+  const o = { info_card: { final_total: finalTotal * PRICE, order_list_cards: [card] } };
+  if (orderId !== undefined) o.info_card.order_id = orderId;
   if (shippingShape === 'full') o.shipping = { tracking_info: { ctime } };
   else if (shippingShape === 'no-tracking') o.shipping = {};
   return o; // 'none' => no shipping key at all
@@ -225,4 +232,29 @@ test('an unparseable response does not leak response text into storage', async (
   assert.ok(tab.storage.lastError, 'error is reported');
   assert.doesNotMatch(JSON.stringify(tab.storage), /SECRET|khoac|TEM/);
   assert.equal(tab.storage.lastErrorDetails.laJSON, false);
+});
+
+test('savings use list price × quantity minus amount paid', async () => {
+  const tab = makeTab({ pages: [[order(250, [[100, 2, 150]], nowSec)]] });
+  tab.injectBridge(); tab.injectContent();
+  await tab.finished();
+  assert.equal(tab.storage.shopeeStats.tongtienhangchuagiam, 300);
+  assert.equal(tab.storage.shopeeStats.tongTienTietKiem, 50);
+});
+
+test('missing or zero list price falls back to the unit price', async () => {
+  const tab = makeTab({ pages: [[order(340, [[100, 1], [80, 3, 0]], nowSec)]] });
+  tab.injectBridge(); tab.injectContent();
+  await tab.finished();
+  assert.equal(tab.storage.shopeeStats.tongtienhangchuagiam, 340);
+  assert.equal(tab.storage.shopeeStats.tongTienTietKiem, 0);
+});
+
+test('completion records the run time', async () => {
+  const tab = makeTab();
+  tab.injectBridge(); tab.injectContent();
+  await tab.finished();
+  const t = tab.storage.shopeeStats.thoiDiemChay;
+  assert.equal(typeof t, 'number');
+  assert.ok(Math.abs(Date.now() - t) < 5000);
 });

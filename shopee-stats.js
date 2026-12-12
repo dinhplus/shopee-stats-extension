@@ -115,7 +115,10 @@
             order['info_card']['order_list_cards'].forEach(item => {
               item['product_info']['item_groups'].forEach(itemGroups => {
                 itemGroups['items'].forEach(data => {
-                  let t5 = data['order_price'] / 100000;
+                  // item_price/order_price là đơn giá; price_before_discount là giá gốc (có thể thiếu hoặc 0)
+                  let donGia = data['item_price'] != null ? data['item_price'] : data['order_price'];
+                  let giaGoc = data['price_before_discount'] > donGia ? data['price_before_discount'] : donGia;
+                  let t5 = giaGoc * data['amount'] / 100000;
                   soSanPhamDonHang += data['amount'];
                   tongSanPhamDaMua += data['amount'];
                   tongTienChuaGiamDonHang += t5;
@@ -231,7 +234,8 @@
                   thongKeTheoThang: thongKeTheoThang,
                   thongKeTheoNam: thongKeTheoNam,
                   khongRoThoiGian: khongRoThoiGian,
-                  tongtienhangchuagiam: tongtienhangchuagiam
+                  tongtienhangchuagiam: tongtienhangchuagiam,
+                  thoiDiemChay: Date.now()
                 }
               });
             } catch (e) {

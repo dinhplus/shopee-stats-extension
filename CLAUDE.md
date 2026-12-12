@@ -51,12 +51,18 @@ keep new `Statistics` fields optional in `src/types/shopee.ts`.
 
 ## Shopee API (`/api/v4/order/get_order_list?list_type=3`): known behaviour
 
-- Prices are × 100000.
+- Prices are × 100000. `item_price` (= `order_price`) is the **unit** price; `price_before_discount`
+  is the unit list price and is sometimes missing or 0 (fall back to the unit price). `final_total`
+  (= `subtotal`) is the amount actually paid, after vouchers; shipping can't be separated out.
+  (Counts-only checks on a real account, 2026-12-12; see the design spec.)
+- Items: `order_list_cards[].product_info.item_groups[].items[]`. `parcel_cards[]` repeat the same
+  items split by parcel: ignore them.
 - Paginate with `data.next_offset` (-1 = end). An empty page has **no** `details_list` key at all.
 - API errors can arrive as HTTP 200 with `error != 0`: report them, never treat them as "0 orders".
 - Order time is `shipping.tracking_info.ctime`, which can be missing; those orders count in the
   totals and in the `khongRoThoiGian` group, not in any month/year.
-- "Tiết kiệm" = Σ `order_price` − Σ `final_total`. Unverified whether `final_total` includes shipping.
+- "Tiết kiệm" = Σ(list price × quantity) − Σ `final_total`: what the user paid less than list price
+  (product discounts + vouchers, net of any shipping paid).
 
 When a run fails or the numbers look wrong, use the `debug-shopee-api` skill.
 
