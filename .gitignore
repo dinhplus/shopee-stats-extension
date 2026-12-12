@@ -33,3 +33,7 @@ lerna-debug.log*
 
 # TypeScript cache
 *.tsbuildinfo
+
+# Claude Code: personal settings and browser-test output
+.claude/settings.local.json
+.playwright-mcp/
