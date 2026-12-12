@@ -81,6 +81,16 @@ export interface Statistics {
   thoiDiemChay?: number;
 }
 
+/** Outcome of an Excel export, saved as `lastExport` (metadata only, never order data). */
+export interface ExportResult {
+  ok: boolean;
+  tenFile?: string;
+  soDong?: number;
+  /** Export attempts on the current Shopee page load (≥ 2 → Chrome may ask "download multiple files"). */
+  lanXuat?: number;
+  loi?: string;
+}
+
 // Message Types
 export type MessageType = 'progress' | 'complete' | 'error';
 

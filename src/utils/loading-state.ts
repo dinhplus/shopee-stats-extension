@@ -9,6 +9,7 @@ export const STORAGE_KEYS = [
   'loadingUpdatedAt',
   'lastError',
   'lastErrorDetails',
+  'lastExport',
 ] as const;
 
 /**

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import type { Statistics } from '@/types/shopee';
+import type { ExportResult, Statistics } from '@/types/shopee';
 import { formatPrice, getSpendingAssessment } from '@/utils/format';
 import { STORAGE_KEYS, isLoadingStale } from '@/utils/loading-state';
 import './Popup.css';
@@ -22,6 +22,7 @@ export const Popup: React.FC = () => {
   const [message, setMessage] = useState<Message | null>(null);
   const [statistics, setStatistics] = useState<Statistics | null>(null);
   const [expandedYears, setExpandedYears] = useState<Set<string>>(new Set());
+  const [lastExport, setLastExport] = useState<ExportResult | null>(null);
 
   const toggleYearExpansion = (year: string) => {
     setExpandedYears(prev => {
@@ -60,6 +61,7 @@ export const Popup: React.FC = () => {
     } else if (saved.shopeeStats) {
       setStatus('success');
       setStatistics(saved.shopeeStats as Statistics);
+      setLastExport((saved.lastExport as ExportResult | null | undefined) ?? null);
     } else if (saved.lastError) {
       console.error('❌ [Popup] Lỗi:', saved.lastError, saved.lastErrorDetails ?? '');
       setStatus('error');
@@ -95,7 +97,8 @@ export const Popup: React.FC = () => {
     return () => clearInterval(timer);
   }, [status, syncFromStorage]);
 
-  const handleStartStats = async () => {
+  // xuatExcel: the same run also builds and downloads the Excel file inside the Shopee tab
+  const startRun = async (xuatExcel: boolean) => {
     try {
       // Get active tab
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -115,10 +118,11 @@ export const Popup: React.FC = () => {
 
       // Drop the previous result, then mark the run as started (storage.onChanged updates the UI)
       setMessage(null);
-      await chrome.storage.local.remove(['shopeeStats', 'lastError', 'lastErrorDetails']);
+      setLastExport(null);
+      await chrome.storage.local.remove(['shopeeStats', 'lastError', 'lastErrorDetails', 'lastExport']);
       await chrome.storage.local.set({ isLoading: true, loadingProgress: '', loadingUpdatedAt: Date.now() });
 
-      console.log('🚀 [Popup] Bắt đầu thống kê...');
+      console.log(xuatExcel ? '📥 [Popup] Bắt đầu xuất Excel...' : '🚀 [Popup] Bắt đầu thống kê...');
 
       // Inject bridge script first (ISOLATED world - có chrome APIs, ghi kết quả vào storage)
       console.log('💉 [Popup] Injecting bridge script into tab:', tab.id);
@@ -129,12 +133,22 @@ export const Popup: React.FC = () => {
       });
       console.log('✅ [Popup] Bridge script injected');
 
-      // Inject content script (MAIN world - có cookies)
+      // Run options for the content script, read once when it starts (MAIN world)
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: 'MAIN',
+        func: (xuat: boolean) => {
+          (window as unknown as { __shopeeStatsExtOptions: { xuatExcel: boolean } }).__shopeeStatsExtOptions = { xuatExcel: xuat };
+        },
+        args: [xuatExcel]
+      });
+
+      // Inject the Excel writer + content script (MAIN world - có cookies)
       console.log('💉 [Popup] Injecting content script into tab:', tab.id);
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         world: 'MAIN',
-        files: ['content/content.js']
+        files: ['content/xlsx-writer.js', 'content/content.js']
       });
       console.log('✅ [Popup] Content script injected - Statistics đang chạy...');
 
@@ -144,8 +158,12 @@ export const Popup: React.FC = () => {
     }
   };
 
+  const handleStartStats = () => startRun(false);
+  const handleExport = () => startRun(true);
+
   const handleReset = () => {
     console.log('🔄 [Popup] Reset statistics');
+    setLastExport(null);
     setStatistics(null);
     setStatus('idle');
     setMessage(null);
@@ -172,6 +190,13 @@ export const Popup: React.FC = () => {
               >
                 🚀 Bắt Đầu Thống Kê
               </button>
+              <button
+                className="btn-secondary"
+                onClick={handleExport}
+                disabled={status === 'loading'}
+              >
+                📥 Xuất Excel danh sách đơn hàng
+              </button>
 
               {status === 'loading' && (
                 <div className="loading">
@@ -197,10 +222,32 @@ export const Popup: React.FC = () => {
             <div className="statistics">
             <div className="stats-header">
               <h2>{getSpendingAssessment(statistics.tongtienhang)}</h2>
-              <button className="btn-reset" onClick={handleReset}>
-                🔄 Bắt Đầu Lại
-              </button>
+              <div className="stats-actions">
+                <button className="btn-export" onClick={handleExport} disabled={status === 'loading'}>
+                  📥 Xuất Excel
+                </button>
+                <button className="btn-reset" onClick={handleReset}>
+                  🔄 Bắt Đầu Lại
+                </button>
+              </div>
             </div>
+
+            {lastExport && (
+              <div className={`export-result ${lastExport.ok ? 'ok' : 'fail'}`}>
+                {lastExport.ok ? (
+                  <>
+                    ✅ Đã tạo {lastExport.tenFile} ({lastExport.soDong} dòng)
+                    {(lastExport.lanXuat ?? 1) >= 2 && (
+                      <span className="export-hint">
+                        Nếu Chrome hỏi "tải nhiều tệp", chọn Cho phép. Không thấy file? Tải lại trang Shopee rồi xuất lại.
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>⚠️ Không tạo được file Excel: {lastExport.loi}</>
+                )}
+              </div>
+            )}
 
             <div className="stats-overview">
               <h3>🔥 Tổng Quan</h3>

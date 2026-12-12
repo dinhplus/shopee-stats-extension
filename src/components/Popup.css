@@ -197,6 +197,75 @@ body {
   flex: 1;
 }
 
+.stats-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-export {
+  background: #ee4d2d;
+  color: white;
+  border: none;
+  padding: 6px 12px;
+  font-size: 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.3s;
+}
+
+.btn-export:hover:not(:disabled) {
+  background: #d73211;
+}
+
+.btn-export:disabled,
+.btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  background: white;
+  color: #ee4d2d;
+  border: 1.5px solid #ee4d2d;
+  padding: 10px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: #fff5f2;
+}
+
+.export-result {
+  margin: -6px 0 14px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.export-result.ok {
+  background: #e8f5e9;
+  color: #1b5e20;
+}
+
+.export-result.fail {
+  background: #fff3e0;
+  color: #8a4b00;
+}
+
+.export-hint {
+  display: block;
+  margin-top: 4px;
+}
+
 .btn-reset {
   background: #6c757d;
   color: white;
