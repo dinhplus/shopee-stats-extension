@@ -341,6 +341,20 @@ body {
   margin-bottom: 16px;
 }
 
+.year-spacer {
+  flex: 1;
+}
+
+.year-item .year-data {
+  min-width: 110px;
+}
+
+.chart-subtitle {
+  margin: -8px 0 6px;
+  font-size: 11px;
+  color: #6c757d;
+}
+
 .time-stats,
 .year-stats {
   display: flex;

@@ -2,6 +2,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import type { ExportResult, Statistics } from '@/types/shopee';
 import { formatPrice, getSpendingAssessment } from '@/utils/format';
 import { STORAGE_KEYS, isLoadingStale } from '@/utils/loading-state';
+import { last12Months, monthsOfYear, yearShare } from '@/components/charts/chart-data';
+import { MonthlyColumnChart } from '@/components/charts/MonthlyColumnChart';
+import { ShareBar } from '@/components/charts/ShareBar';
 import './Popup.css';
 
 type Status = 'idle' | 'loading' | 'success' | 'error';
@@ -271,6 +274,22 @@ export const Popup: React.FC = () => {
               </div>
             </div>
 
+            {statistics.thongKeTheoNam && (() => {
+              // Ends with the month of the run (older saved stats: now), like "Thống Kê Gần Đây" below
+              const end = new Date(statistics.thoiDiemChay ?? Date.now());
+              return (
+                <div className="stats-section">
+                  <h3>📈 Chi tiêu 12 tháng gần nhất</h3>
+                  <p className="chart-subtitle">đến tháng {end.getMonth() + 1}/{end.getFullYear()}</p>
+                  <MonthlyColumnChart
+                    points={last12Months(statistics.thongKeTheoNam, end.getTime())}
+                    ariaLabel="Chi tiêu 12 tháng gần nhất"
+                    markYears
+                  />
+                </div>
+              );
+            })()}
+
             <div className="stats-section">
               <h3>⏰ Thống Kê Gần Đây</h3>
               <div className="time-stats">
@@ -300,8 +319,9 @@ export const Popup: React.FC = () => {
               <div className="year-stats">
                 {statistics.thongKeTheoNam && Object.keys(statistics.thongKeTheoNam)
                   .sort((a, b) => Number(b) - Number(a))
-                  .map((year) => {
+                  .map((year, _i, years) => {
                     const yearData = statistics.thongKeTheoNam[year];
+                    const share = yearShare(statistics.thongKeTheoNam)[year] ?? 0;
                     const isExpanded = expandedYears.has(year);
                     const monthNames = ['Tháng 1', 'Tháng 2', 'Tháng 3', 'Tháng 4', 'Tháng 5', 'Tháng 6', 
                                        'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12'];
@@ -310,6 +330,11 @@ export const Popup: React.FC = () => {
                       <div key={year} className="year-item-wrapper">
                         <div className="year-item">
                           <div className="year-label">🗓️ {year}</div>
+                          {years.length > 1 ? (
+                            <ShareBar share={share} label={`Năm ${year}: ${Math.round(share * 100)}% so với năm chi nhiều nhất`} />
+                          ) : (
+                            <div className="year-spacer" />
+                          )}
                           <div className="year-data">
                             <span>{formatPrice(yearData.total.tongTien)} đ</span>
                             <span className="year-meta">{yearData.total.donHang} đơn • {yearData.total.sanPham} sp</span>
@@ -324,6 +349,10 @@ export const Popup: React.FC = () => {
                         
                         {isExpanded && yearData.months && Object.keys(yearData.months).length > 0 && (
                           <div className="month-breakdown">
+                            <MonthlyColumnChart
+                              points={monthsOfYear(statistics.thongKeTheoNam, Number(year))}
+                              ariaLabel={`Chi tiêu theo tháng năm ${year}`}
+                            />
                             {Object.keys(yearData.months)
                               .sort((a, b) => Number(a) - Number(b))
                               .map((month) => {
@@ -348,6 +377,7 @@ export const Popup: React.FC = () => {
                   <div className="year-item-wrapper">
                     <div className="year-item">
                       <div className="year-label">❔ Không rõ thời gian</div>
+                      <div className="year-spacer" />
                       <div className="year-data">
                         <span>{formatPrice(statistics.khongRoThoiGian.tongTien)} đ</span>
                         <span className="year-meta">{statistics.khongRoThoiGian.donHang} đơn • {statistics.khongRoThoiGian.sanPham} sp</span>

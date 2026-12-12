@@ -1,0 +1,108 @@
+/* Charts: one series in the brand orange (validated on #ffffff and #f8f9fa); text never in the
+   series color; hairline, solid, recessive grid. See the dataviz skill's mark specs. */
+
+.month-chart {
+  position: relative;
+  width: 100%;
+}
+
+.month-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.chart-bar {
+  fill: #ee4d2d;
+  transition: fill 0.15s;
+}
+
+.chart-bar.is-active {
+  fill: #f47a62;
+}
+
+.chart-grid {
+  stroke: #eef0f2;
+  stroke-width: 1;
+}
+
+.chart-baseline {
+  stroke: #dee2e6;
+  stroke-width: 1;
+}
+
+.chart-tick,
+.chart-month {
+  font-size: 10px;
+  fill: #6c757d;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-year {
+  font-size: 9px;
+  fill: #999;
+}
+
+.chart-value {
+  font-size: 10px;
+  font-weight: 600;
+  fill: #333;
+}
+
+.chart-empty {
+  font-size: 11px;
+  fill: #999;
+}
+
+.chart-hit {
+  fill: transparent;
+  cursor: default;
+  outline: none;
+}
+
+.chart-hit:focus-visible {
+  stroke: #ee4d2d;
+  stroke-width: 1;
+  stroke-dasharray: none;
+}
+
+.chart-tooltip {
+  position: absolute;
+  background: white;
+  border: 1px solid #e9ecef;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.chart-tooltip strong {
+  font-size: 13px;
+  color: #212529;
+}
+
+.chart-tooltip span {
+  font-size: 11px;
+  color: #6c757d;
+}
+
+.share-bar {
+  flex: 1;
+  min-width: 40px;
+  height: 6px;
+  border-radius: 3px;
+  background: #fde4dd;
+  overflow: hidden;
+}
+
+.share-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: #ee4d2d;
+}
