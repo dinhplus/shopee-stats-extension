@@ -19,6 +19,18 @@ export function formatPrice(number: number, fixed: number = 0): string {
 }
 
 /**
+ * Số tiền rút gọn cho trục và nhãn biểu đồ: 950 → "950", 850000 → "850k", 1250000 → "1.3tr"
+ */
+export function formatCompactVnd(value: number): string {
+  const sign = value < 0 ? '-' : '';
+  const abs = Math.abs(value);
+  if (abs < 1000) return sign + String(Math.round(abs));
+  const nghin = Math.round(abs / 1000);
+  if (nghin < 1000) return sign + nghin + 'k';
+  return sign + (abs / 1000000).toFixed(1).replace(/\.0$/, '') + 'tr';
+}
+
+/**
  * Lấy thời gian đặt hàng từ order object
  * @param order - Shopee order object
  * @returns Date object
