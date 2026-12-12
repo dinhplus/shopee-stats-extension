@@ -1,6 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import type { Statistics } from '@/types/shopee';
+import React, { useState, useEffect, useCallback } from 'react';
+import type { ExportResult, Statistics } from '@/types/shopee';
 import { formatPrice, getSpendingAssessment } from '@/utils/format';
+import { STORAGE_KEYS, isLoadingStale } from '@/utils/loading-state';
+import { last12Months, monthsOfYear, yearShare } from '@/components/charts/chart-data';
+import { MonthlyColumnChart } from '@/components/charts/MonthlyColumnChart';
+import { ShareBar } from '@/components/charts/ShareBar';
 import './Popup.css';
 
 type Status = 'idle' | 'loading' | 'success' | 'error';
@@ -8,7 +12,12 @@ type Status = 'idle' | 'loading' | 'success' | 'error';
 interface Message {
   text: string;
   type: 'success' | 'error';
+  /** Diagnostics from the content script (request offset, HTTP status, API field names). */
+  details?: unknown;
 }
+
+const INTERRUPTED_ERROR =
+  'Quá trình thống kê bị gián đoạn (tab Shopee đã bị đóng hoặc tải lại). Vui lòng thử lại.';
 
 export const Popup: React.FC = () => {
   const [status, setStatus] = useState<Status>('idle');
@@ -16,6 +25,7 @@ export const Popup: React.FC = () => {
   const [message, setMessage] = useState<Message | null>(null);
   const [statistics, setStatistics] = useState<Statistics | null>(null);
   const [expandedYears, setExpandedYears] = useState<Set<string>>(new Set());
+  const [lastExport, setLastExport] = useState<ExportResult | null>(null);
 
   const toggleYearExpansion = (year: string) => {
     setExpandedYears(prev => {
@@ -29,26 +39,74 @@ export const Popup: React.FC = () => {
     });
   };
 
-  // Load saved statistics and state on mount
-  useEffect(() => {
-    chrome.storage.local.get(['shopeeStats', 'isLoading', 'loadingProgress'], (result) => {
-      if (result.shopeeStats) {
-        setStatistics(result.shopeeStats as Statistics);
-        setStatus('success');
-      }
-      if (result.isLoading) {
-        setStatus('loading');
-        setProgress((result.loadingProgress as string) || '');
-      }
-    });
+  // chrome.storage.local is the single source of truth: the bridge content script writes
+  // progress and results there, so a run keeps going (and its result is kept) while the
+  // popup is closed. The popup only reads it and re-renders when it changes.
+  const syncFromStorage = useCallback(async () => {
+    const saved = await chrome.storage.local.get([...STORAGE_KEYS]);
+
+    if (saved.isLoading && isLoadingStale(saved.loadingUpdatedAt, Date.now())) {
+      // Fires storage.onChanged, which runs this again with the cleared state.
+      await chrome.storage.local.set({
+        isLoading: false,
+        loadingProgress: '',
+        lastError: INTERRUPTED_ERROR,
+        lastErrorDetails: null,
+      });
+      return;
+    }
+
+    if (saved.isLoading) {
+      setStatus('loading');
+      setProgress((saved.loadingProgress as string) || '');
+      setStatistics(null);
+      setMessage(null);
+    } else if (saved.shopeeStats) {
+      setStatus('success');
+      setStatistics(saved.shopeeStats as Statistics);
+      setLastExport((saved.lastExport as ExportResult | null | undefined) ?? null);
+    } else if (saved.lastError) {
+      console.error('❌ [Popup] Lỗi:', saved.lastError, saved.lastErrorDetails ?? '');
+      setStatus('error');
+      setStatistics(null);
+      setMessage({ text: '❌ Lỗi: ' + saved.lastError, type: 'error', details: saved.lastErrorDetails });
+    } else {
+      setStatus('idle');
+      setStatistics(null);
+    }
   }, []);
 
-  const handleStartStats = async () => {
+  useEffect(() => {
+    const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
+      if (areaName !== 'local' || !STORAGE_KEYS.some((key) => key in changes)) return;
+      // Errors are logged by syncFromStorage (also when the popup reopens on a saved error)
+      if (changes.loadingProgress?.newValue) {
+        console.log('📨 [Popup] Tiến độ:', changes.loadingProgress.newValue);
+      }
+      if (changes.shopeeStats?.newValue) {
+        console.log('✅ [Popup] Nhận được kết quả:', changes.shopeeStats.newValue);
+      }
+      void syncFromStorage();
+    };
+    chrome.storage.onChanged.addListener(onStorageChanged);
+    void syncFromStorage();
+    return () => chrome.storage.onChanged.removeListener(onStorageChanged);
+  }, [syncFromStorage]);
+
+  // If the run dies while the popup is open, no storage change arrives: re-check periodically.
+  useEffect(() => {
+    if (status !== 'loading') return;
+    const timer = setInterval(() => void syncFromStorage(), 5000);
+    return () => clearInterval(timer);
+  }, [status, syncFromStorage]);
+
+  // xuatExcel: the same run also builds and downloads the Excel file inside the Shopee tab
+  const startRun = async (xuatExcel: boolean) => {
     try {
       // Get active tab
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
-      if (!tab.id) {
+      if (!tab?.id) {
         throw new Error('Không thể xác định tab hiện tại');
       }
 
@@ -61,54 +119,15 @@ export const Popup: React.FC = () => {
         return;
       }
 
-      // Reset state
-      setStatus('loading');
+      // Drop the previous result, then mark the run as started (storage.onChanged updates the UI)
       setMessage(null);
-      setProgress('');
-      setStatistics(null);
-      
-      // Save loading state to storage
-      chrome.storage.local.set({ isLoading: true, loadingProgress: '' });
-      
-      console.log('🚀 [Popup] Bắt đầu thống kê...');
+      setLastExport(null);
+      await chrome.storage.local.remove(['shopeeStats', 'lastError', 'lastErrorDetails', 'lastExport']);
+      await chrome.storage.local.set({ isLoading: true, loadingProgress: '', loadingUpdatedAt: Date.now() });
 
-      // Listen for messages
-      const messageListener = (request: any) => {
-        console.log('📨 [Popup] Received message:', request.type, request);
-        if (request.type === 'progress') {
-          setProgress(request.message);
-          chrome.storage.local.set({ loadingProgress: request.message });
-        } else if (request.type === 'complete') {
-          console.log('✅ [Popup] Nhận được kết quả:', request.data);
-          console.log('📊 [Popup] Data structure:', {
-            tongDonHang: request.data?.tongDonHang,
-            hasThongKeTheoThang: !!request.data?.thongKeTheoThang,
-            hasThongKeTheoNam: !!request.data?.thongKeTheoNam
-          });
-          setStatus('success');
-          setStatistics(request.data);
-          // Save to storage and clear loading state
-          chrome.storage.local.set({ 
-            shopeeStats: request.data,
-            isLoading: false,
-            loadingProgress: ''
-          });
-          chrome.runtime.onMessage.removeListener(messageListener);
-        } else if (request.type === 'error') {
-          console.error('❌ [Popup] Nhận được lỗi:', request.message);
-          setStatus('error');
-          setMessage({
-            text: '❌ Lỗi: ' + request.message,
-            type: 'error'
-          });
-          chrome.storage.local.set({ isLoading: false, loadingProgress: '' });
-          chrome.runtime.onMessage.removeListener(messageListener);
-        }
-      };
+      console.log(xuatExcel ? '📥 [Popup] Bắt đầu xuất Excel...' : '🚀 [Popup] Bắt đầu thống kê...');
 
-      chrome.runtime.onMessage.addListener(messageListener);
-
-      // Inject bridge script first (ISOLATED world - có chrome APIs)
+      // Inject bridge script first (ISOLATED world - có chrome APIs, ghi kết quả vào storage)
       console.log('💉 [Popup] Injecting bridge script into tab:', tab.id);
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -117,33 +136,45 @@ export const Popup: React.FC = () => {
       });
       console.log('✅ [Popup] Bridge script injected');
 
-      // Inject content script (MAIN world - có cookies)
+      // Run options for the content script, read once when it starts (MAIN world)
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: 'MAIN',
+        func: (xuat: boolean) => {
+          (window as unknown as { __shopeeStatsExtOptions: { xuatExcel: boolean } }).__shopeeStatsExtOptions = { xuatExcel: xuat };
+        },
+        args: [xuatExcel]
+      });
+
+      // Inject the Excel writer + content script (MAIN world - có cookies)
       console.log('💉 [Popup] Injecting content script into tab:', tab.id);
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         world: 'MAIN',
-        files: ['content/content.js']
+        files: ['content/xlsx-writer.js', 'content/content.js']
       });
       console.log('✅ [Popup] Content script injected - Statistics đang chạy...');
 
     } catch (error) {
       console.error('❌ [Popup] Error:', error);
-      setStatus('error');
-      setMessage({
-        text: '❌ Có lỗi xảy ra: ' + (error as Error).message,
-        type: 'error'
-      });
-      chrome.storage.local.set({ isLoading: false, loadingProgress: '' });
+      // Shown directly too: if it failed before the saved stats were cleared, the results view
+      // stays up and would hide the stored error.
+      setMessage({ text: '❌ Lỗi: ' + (error as Error).message, type: 'error' });
+      await chrome.storage.local.set({ isLoading: false, loadingProgress: '', lastError: (error as Error).message });
     }
   };
 
+  const handleStartStats = () => startRun(false);
+  const handleExport = () => startRun(true);
+
   const handleReset = () => {
     console.log('🔄 [Popup] Reset statistics');
+    setLastExport(null);
     setStatistics(null);
     setStatus('idle');
     setMessage(null);
     setProgress('');
-    chrome.storage.local.remove(['shopeeStats', 'isLoading', 'loadingProgress']);
+    chrome.storage.local.remove([...STORAGE_KEYS]);
   };
 
   return (
@@ -165,6 +196,13 @@ export const Popup: React.FC = () => {
               >
                 🚀 Bắt Đầu Thống Kê
               </button>
+              <button
+                className="btn-secondary"
+                onClick={handleExport}
+                disabled={status === 'loading'}
+              >
+                📥 Xuất Excel danh sách đơn hàng
+              </button>
 
               {status === 'loading' && (
                 <div className="loading">
@@ -177,6 +215,12 @@ export const Popup: React.FC = () => {
               {message && (
                 <div className={`message ${message.type}`}>
                   {message.text}
+                  {message.details != null && (
+                    <details className="message-details">
+                      <summary>Chi tiết lỗi</summary>
+                      <pre>{JSON.stringify(message.details, null, 2)}</pre>
+                    </details>
+                  )}
                 </div>
               )}
             </>
@@ -184,10 +228,39 @@ export const Popup: React.FC = () => {
             <div className="statistics">
             <div className="stats-header">
               <h2>{getSpendingAssessment(statistics.tongtienhang)}</h2>
-              <button className="btn-reset" onClick={handleReset}>
-                🔄 Bắt Đầu Lại
-              </button>
+              <div className="stats-actions">
+                <button className="btn-export" onClick={handleExport} disabled={status === 'loading'}>
+                  📥 Xuất Excel
+                </button>
+                <button className="btn-reset" onClick={handleReset}>
+                  🔄 Bắt Đầu Lại
+                </button>
+              </div>
             </div>
+
+            {/* e.g. "open Shopee first" after clicking Xuất Excel on another tab */}
+            {message && (
+              <div className={`message ${message.type} stats-message`}>
+                {message.text}
+              </div>
+            )}
+
+            {lastExport && (
+              <div className={`export-result ${lastExport.ok ? 'ok' : 'fail'}`}>
+                {lastExport.ok ? (
+                  <>
+                    ✅ Đã tạo {lastExport.tenFile} ({lastExport.soDong} dòng)
+                    {(lastExport.lanXuat ?? 1) >= 2 && (
+                      <span className="export-hint">
+                        Nếu Chrome hỏi "tải nhiều tệp", chọn Cho phép. Không thấy file? Tải lại trang Shopee rồi xuất lại.
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>⚠️ Không tạo được file Excel: {lastExport.loi}</>
+                )}
+              </div>
+            )}
 
             <div className="stats-overview">
               <h3>🔥 Tổng Quan</h3>
@@ -210,6 +283,22 @@ export const Popup: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {statistics.thongKeTheoNam && (() => {
+              // Ends with the month of the run (older saved stats: now), like "Thống Kê Gần Đây" below
+              const end = new Date(statistics.thoiDiemChay ?? Date.now());
+              return (
+                <div className="stats-section">
+                  <h3>📈 Chi tiêu 12 tháng gần nhất</h3>
+                  <p className="chart-subtitle">đến tháng {end.getMonth() + 1}/{end.getFullYear()}</p>
+                  <MonthlyColumnChart
+                    points={last12Months(statistics.thongKeTheoNam, end.getTime())}
+                    ariaLabel="Chi tiêu 12 tháng gần nhất"
+                    markYears
+                  />
+                </div>
+              );
+            })()}
 
             <div className="stats-section">
               <h3>⏰ Thống Kê Gần Đây</h3>
@@ -240,8 +329,9 @@ export const Popup: React.FC = () => {
               <div className="year-stats">
                 {statistics.thongKeTheoNam && Object.keys(statistics.thongKeTheoNam)
                   .sort((a, b) => Number(b) - Number(a))
-                  .map((year) => {
+                  .map((year, _i, years) => {
                     const yearData = statistics.thongKeTheoNam[year];
+                    const share = yearShare(statistics.thongKeTheoNam)[year] ?? 0;
                     const isExpanded = expandedYears.has(year);
                     const monthNames = ['Tháng 1', 'Tháng 2', 'Tháng 3', 'Tháng 4', 'Tháng 5', 'Tháng 6', 
                                        'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12'];
@@ -250,6 +340,11 @@ export const Popup: React.FC = () => {
                       <div key={year} className="year-item-wrapper">
                         <div className="year-item">
                           <div className="year-label">🗓️ {year}</div>
+                          {years.length > 1 ? (
+                            <ShareBar share={share} label={`Năm ${year}: ${Math.round(share * 100)}% so với năm chi nhiều nhất`} />
+                          ) : (
+                            <div className="year-spacer" />
+                          )}
                           <div className="year-data">
                             <span>{formatPrice(yearData.total.tongTien)} đ</span>
                             <span className="year-meta">{yearData.total.donHang} đơn • {yearData.total.sanPham} sp</span>
@@ -264,6 +359,10 @@ export const Popup: React.FC = () => {
                         
                         {isExpanded && yearData.months && Object.keys(yearData.months).length > 0 && (
                           <div className="month-breakdown">
+                            <MonthlyColumnChart
+                              points={monthsOfYear(statistics.thongKeTheoNam, Number(year))}
+                              ariaLabel={`Chi tiêu theo tháng năm ${year}`}
+                            />
                             {Object.keys(yearData.months)
                               .sort((a, b) => Number(a) - Number(b))
                               .map((month) => {
@@ -284,6 +383,20 @@ export const Popup: React.FC = () => {
                       </div>
                     );
                   })}
+                {statistics.khongRoThoiGian && statistics.khongRoThoiGian.donHang > 0 && (
+                  <div className="year-item-wrapper">
+                    <div className="year-item">
+                      <div className="year-label">❔ Không rõ thời gian</div>
+                      <div className="year-spacer" />
+                      <div className="year-data">
+                        <span>{formatPrice(statistics.khongRoThoiGian.tongTien)} đ</span>
+                        <span className="year-meta">{statistics.khongRoThoiGian.donHang} đơn • {statistics.khongRoThoiGian.sanPham} sp</span>
+                      </div>
+                      {/* No months to expand: invisible button keeps the amount aligned with the year rows */}
+                      <span className="btn-detail" style={{ visibility: 'hidden' }} aria-hidden="true">▼ Chi tiết</span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>

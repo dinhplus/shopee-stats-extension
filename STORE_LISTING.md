@@ -16,7 +16,11 @@ Phân tích chi tiêu Shopee của bạn theo thời gian: 1 tháng, 3 tháng, 6
    - Tổng chi tiêu tất cả thời gian
    - Tổng số đơn hàng
    - Tổng số sản phẩm đã mua
-   - Tổng tiền tiết kiệm từ khuyến mãi
+   - Tổng tiền tiết kiệm so với giá gốc (giảm giá + voucher)
+
+✅ **Biểu đồ chi tiêu**
+   - Chi tiêu 12 tháng gần nhất
+   - So sánh giữa các năm, chi tiết từng tháng trong năm
 
 ✅ **Thống kê theo thời gian**
    - 1 tháng gần nhất
@@ -27,6 +31,10 @@ Phân tích chi tiêu Shopee của bạn theo thời gian: 1 tháng, 3 tháng, 6
 ✅ **Thống kê theo năm**
    - Chi tiêu từng năm
    - So sánh giữa các năm
+
+✅ **Xuất Excel danh sách đơn hàng**
+   - Mã đơn, ngày giao, shop, sản phẩm, phân loại, số lượng, đơn giá, thành tiền, số tiền đã trả
+   - File được tạo ngay trên máy bạn, không gửi đi đâu
 
 ✅ **Lưu trữ dữ liệu**
    - Dữ liệu được lưu cục bộ
@@ -48,7 +56,7 @@ Phân tích chi tiêu Shopee của bạn theo thời gian: 1 tháng, 3 tháng, 6
 ### 🔗 Links:
 - GitHub: https://github.com/dinhplus/shopee-stats-extension
 - Issues: https://github.com/dinhplus/shopee-stats-extension/issues
-- Privacy Policy: https://github.com/dinhplus/shopee-stats-extension/blob/main/PRIVACY_POLICY.md
+- Privacy Policy: https://github.com/dinhplus/shopee-stats-extension/blob/master/PRIVACY_POLICY.md
 
 ### ⭐ Support:
 Nếu thấy hữu ích, hãy chia sẻ với bạn bè nhé! 😊
@@ -70,7 +78,7 @@ Vietnamese (vi)
 5. Popup hiển thị thống kê theo năm
 
 ## Privacy Policy URL
-https://github.com/dinhplus/shopee-stats-extension/blob/main/PRIVACY_POLICY.md
+https://github.com/dinhplus/shopee-stats-extension/blob/master/PRIVACY_POLICY.md
 
 ## Support URL
 https://github.com/dinhplus/shopee-stats-extension/issues

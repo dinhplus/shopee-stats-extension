@@ -40,6 +40,12 @@ export default defineConfig({
           resolve(contentDir, 'bridge.js')
         );
 
+        // Excel writer, injected into the MAIN world before content.js
+        copyFileSync(
+          resolve(__dirname, 'public/content/xlsx-writer.js'),
+          resolve(contentDir, 'xlsx-writer.js')
+        );
+
         // Copy and patch content script (no obfuscation per Chrome Web Store policy)
         let contentScript = readFileSync(
           resolve(__dirname, 'shopee-stats.js'),
