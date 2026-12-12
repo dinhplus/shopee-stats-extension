@@ -5,10 +5,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
+import { docZip } from './helpers/zip.mjs';
 
 const DIST = new URL('../dist/content/', import.meta.url);
 const bridgeSrc = fs.readFileSync(new URL('bridge.js', DIST), 'utf8');
 const contentSrc = fs.readFileSync(new URL('content.js', DIST), 'utf8');
+const xlsxSrc = fs.readFileSync(new URL('xlsx-writer.js', DIST), 'utf8');
 
 const PRICE = 100000; // Shopee API prices are × 100000
 const DAY = 86400;
@@ -54,11 +56,13 @@ function defaultPages() {
  *  - bodyAt: { [offset]: response } overrides
  *  - rawBodyAt: { [offset]: string } raw (possibly non-JSON) response text
  *  - failStatus: every request fails with this HTTP status
+ *  - options: value of window.__shopeeStatsExtOptions in the MAIN world (what the popup injects)
  */
-function makeTab({ pages = defaultPages(), nextOffsets = null, pastEndBody = null, bodyAt = null, rawBodyAt = null, failStatus = null } = {}) {
+function makeTab({ pages = defaultPages(), nextOffsets = null, pastEndBody = null, bodyAt = null, rawBodyAt = null, failStatus = null, options } = {}) {
   const bus = []; // window 'message' listeners across both worlds
   const storage = {};
   const requests = [];
+  const downloads = []; // files the MAIN world "downloaded": { fileName, bytes }
 
   const makeWorld = (name) => {
     const g = { console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, Promise };
@@ -87,6 +91,27 @@ function makeTab({ pages = defaultPages(), nextOffsets = null, pastEndBody = nul
   };
 
   const main = makeWorld('MAIN');
+  if (options !== undefined) main.__shopeeStatsExtOptions = options;
+  // Timers the page sets (e.g. revoking a blob URL after 60s) must not keep the test process alive.
+  main.setTimeout = (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return t; };
+  main.TextEncoder = TextEncoder;
+  const blobs = new Map();
+  main.Blob = class { constructor(parts, opts) { this.parts = parts; this.type = opts?.type; } };
+  main.URL = {
+    createObjectURL(blob) { const url = 'blob:test/' + (blobs.size + 1); blobs.set(url, blob); return url; },
+    revokeObjectURL() {},
+  };
+  main.document = {
+    createElement() {
+      return {
+        style: {},
+        click() { downloads.push({ fileName: this.download, type: blobs.get(this.href).type, bytes: blobs.get(this.href).parts[0] }); },
+        remove() {},
+      };
+    },
+    body: { appendChild() {}, removeChild() {} },
+    documentElement: { appendChild() {}, removeChild() {} },
+  };
   main.XMLHttpRequest = class {
     open(_method, url) { this.url = url; requests.push(url); }
     send() {
@@ -112,7 +137,9 @@ function makeTab({ pages = defaultPages(), nextOffsets = null, pastEndBody = nul
     storage,
     requests,
     bus,
+    downloads,
     injectBridge: () => vm.runInContext(bridgeSrc, isolated),
+    injectXlsx: () => vm.runInContext(xlsxSrc, main),
     injectContent: () => vm.runInContext(contentSrc, main),
     /** Resolves once the run has saved a result or an error. */
     async finished(timeoutMs = 2000) {
@@ -257,4 +284,111 @@ test('completion records the run time', async () => {
   const t = tab.storage.shopeeStats.thoiDiemChay;
   assert.equal(typeof t, 'number');
   assert.ok(Math.abs(Date.now() - t) < 5000);
+});
+
+// ---- Excel export -----------------------------------------------------------------------------
+
+/** Parse sheet1.xml of a downloaded workbook into rows of { col: value } (row 1 = header). */
+function readSheet(bytes) {
+  const xml = docZip(bytes).get('xl/worksheets/sheet1.xml').toString('utf8');
+  const unescape = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  const rows = [];
+  for (const [, rowXml] of xml.matchAll(/<row r="\d+">(.*?)<\/row>/g)) {
+    const row = {};
+    for (const m of rowXml.matchAll(/<c r="([A-Z]+)\d+"(?: t="inlineStr")? s="\d+">(?:<is><t xml:space="preserve">(.*?)<\/t><\/is>|<v>(.*?)<\/v>)<\/c>/g)) {
+      row[m[1]] = m[2] !== undefined ? unescape(m[2]) : Number(m[3]);
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function runExport(tabOptions) {
+  const tab = makeTab({ options: { xuatExcel: true }, ...tabOptions });
+  tab.injectBridge(); tab.injectXlsx(); tab.injectContent();
+  await tab.finished();
+  return tab;
+}
+
+test('export downloads one row per product, paid amount once per order', async () => {
+  const tab = await runExport({ pages: [[
+    order(230, [[100, 2, 150, 'Áo', 'Đen'], [50, 1, undefined, 'Mũ']], nowSec - DAY, 'full', { orderId: 111, shopName: 'Shop A' }),
+    order(80, [[80, 1, 90, 'Giày', '42']], nowSec, 'full', { orderId: 222, shopName: 'Shop B' }),
+  ]] });
+  assert.equal(tab.downloads.length, 1);
+  assert.match(tab.downloads[0].fileName, /^shopee-don-hang-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  assert.equal(tab.downloads[0].type, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const rows = readSheet(tab.downloads[0].bytes);
+  assert.deepEqual(Object.values(rows[0]), ['Mã đơn', 'Ngày giao', 'Shop', 'Sản phẩm', 'Phân loại', 'Số lượng', 'Đơn giá', 'Thành tiền', 'Số tiền đã trả']);
+  assert.deepEqual(rows[1], { A: '222', B: rows[1].B, C: 'Shop B', D: 'Giày', E: '42', F: 1, G: 80, H: 80, I: 80 });
+  assert.deepEqual(rows[2], { A: '111', B: rows[2].B, C: 'Shop A', D: 'Áo', E: 'Đen', F: 2, G: 100, H: 200, I: 230 });
+  assert.deepEqual(rows[3], { A: '111', B: rows[3].B, C: 'Shop A', D: 'Mũ', F: 1, G: 50, H: 50 });
+  assert.equal(typeof rows[1].B, 'number'); // a real date serial
+  assert.deepEqual(tab.storage.lastExport, { ok: true, tenFile: tab.downloads[0].fileName, soDong: 3, lanXuat: 1 });
+});
+
+test('rows sorted by delivery newest first, undated last, an order\'s items together', async () => {
+  const tab = await runExport({ pages: [[
+    order(10, [[5, 1, undefined, 'old-1'], [5, 1, undefined, 'old-2']], nowSec - 10 * DAY, 'full', { orderId: 1 }),
+    order(10, [[10, 1, undefined, 'undated']], null, 'none', { orderId: 2 }),
+    order(10, [[10, 1, undefined, 'new']], nowSec, 'full', { orderId: 3 }),
+  ]] });
+  const rows = readSheet(tab.downloads[0].bytes).slice(1);
+  assert.deepEqual(rows.map((r) => r.D), ['new', 'old-1', 'old-2', 'undated']);
+  assert.equal(rows[3].B, undefined);
+});
+
+test('missing shop, product or variant names become empty cells', async () => {
+  const twoCards = order(70, [[30, 1]], nowSec, 'full', { orderId: 5 });
+  twoCards.info_card.order_list_cards.push({
+    shop_info: { shop_name: 'Shop 2' },
+    product_info: { item_groups: [{ items: [{ item_price: 40 * PRICE, order_price: 40 * PRICE, amount: 1, name: 'X' }] }] },
+  });
+  const tab = await runExport({ pages: [[twoCards]] });
+  const rows = readSheet(tab.downloads[0].bytes).slice(1);
+  assert.deepEqual(rows, [
+    { A: '5', B: rows[0].B, F: 1, G: 30, H: 30, I: 70 },
+    { A: '5', B: rows[1].B, C: 'Shop 2', D: 'X', F: 1, G: 40, H: 40 },
+  ]);
+});
+
+test('export with zero orders produces a header-only file', async () => {
+  const tab = await runExport({ pages: [[]] });
+  assert.equal(readSheet(tab.downloads[0].bytes).length, 1);
+  assert.equal(tab.storage.lastExport.soDong, 0);
+});
+
+test('export failure still saves the stats', async () => {
+  const tab = makeTab({ options: { xuatExcel: true } });
+  tab.injectBridge(); tab.injectContent(); // no xlsx writer injected
+  await tab.finished();
+  assert.equal(tab.storage.shopeeStats.tongDonHang, 25);
+  assert.equal(tab.storage.lastExport.ok, false);
+  assert.equal(typeof tab.storage.lastExport.loi, 'string');
+  assert.equal(tab.downloads.length, 0);
+});
+
+test('second export on the same page reports lanXuat 2', async () => {
+  const tab = await runExport();
+  delete tab.storage.shopeeStats;
+  tab.injectContent();
+  await tab.finished();
+  assert.equal(tab.downloads.length, 2);
+  assert.equal(tab.storage.lastExport.lanXuat, 2);
+});
+
+test('a normal run saves lastExport null and downloads nothing', async () => {
+  const tab = makeTab();
+  tab.injectBridge(); tab.injectXlsx(); tab.injectContent();
+  await tab.finished();
+  assert.equal(tab.storage.lastExport, null);
+  assert.equal(tab.downloads.length, 0);
+});
+
+test('storage never contains product names, shop names or order IDs', async () => {
+  const tab = await runExport({ pages: [[
+    order(100, [[100, 1, 120, 'TEN_SP_BI_MAT', 'PHAN_LOAI_BI_MAT']], nowSec, 'full', { orderId: 987654321012, shopName: 'SHOP_BI_MAT' }),
+  ]] });
+  assert.equal(tab.downloads.length, 1);
+  assert.doesNotMatch(JSON.stringify(tab.storage), /BI_MAT|987654321012/);
 });

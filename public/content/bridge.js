@@ -37,7 +37,14 @@
         break;
       case "SHOPEE_STATS_COMPLETE":
         console.log("🌉 [Bridge] Complete, saving statistics");
-        saveState({ shopeeStats: e.data.data, isLoading: false, loadingProgress: "", loadingUpdatedAt: now });
+        saveState({
+          shopeeStats: e.data.data,
+          // Chỉ metadata của lần xuất (tên file, số dòng) — dữ liệu đơn hàng nằm trong file đã tải
+          lastExport: e.data.xuatExcel ?? null,
+          isLoading: false,
+          loadingProgress: "",
+          loadingUpdatedAt: now
+        });
         break;
       case "SHOPEE_STATS_ERROR":
         console.error("🌉 [Bridge] Error:", e.data.message, e.data.details);

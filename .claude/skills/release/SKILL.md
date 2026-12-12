@@ -28,7 +28,7 @@ Target: `$ARGUMENTS` (default `patch`). Stop and report at the first failing ste
    - nothing obfuscated, no remote code, no network requests except to shopee.vn
 
 5. **Package.** Run `./package-extension.sh`, then `unzip -l shopee-stats-extension.zip`. Expect
-   `manifest.json` at the root, plus `content/bridge.js`, `content/content.js`, `assets/`, `icons/`
+   `manifest.json` at the root, plus `content/bridge.js`, `content/content.js`, `content/xlsx-writer.js`, `assets/`, `icons/`
    and `src/pages/popup/index.html`. No source maps, `node_modules`, or `.DS_Store`.
 
 6. **Commit.** Show the diff and ask before committing (`release: vX.Y.Z`). Never push or tag without

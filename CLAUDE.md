@@ -20,7 +20,8 @@ Shopee tab (an old tab keeps the previously injected scripts and their state) �
 |---|---|---|---|
 | `src/pages/popup/`, `src/components/Popup.tsx` | `dist/assets/` | extension page | UI; injects both scripts; renders only from `chrome.storage.local` |
 | `public/content/bridge.js` | `dist/content/bridge.js` | ISOLATED world | relays page messages into `chrome.storage.local` |
-| `shopee-stats.js` (repo root) | `dist/content/content.js` | MAIN world | fetches orders with the page's cookies, computes stats, `window.postMessage` |
+| `public/content/xlsx-writer.js` | `dist/content/xlsx-writer.js` | MAIN world | dependency-free `.xlsx` builder (`window.__shopeeStatsXlsx.taoXlsx`), injected before content.js |
+| `shopee-stats.js` (repo root) | `dist/content/content.js` | MAIN world | fetches orders with the page's cookies, computes stats, `window.postMessage`; in export mode also builds and downloads the Excel file |
 
 Flow: popup writes `isLoading` → injects bridge (ISOLATED) then content (MAIN) → content pages
 through the API, posting `SHOPEE_STATS_PROGRESS` / `_COMPLETE` / `_ERROR` → bridge saves them to
@@ -42,6 +43,14 @@ Both scripts guard against being injected twice into the same tab (`window.__sho
 `window.__shopeeStatsExtRunning`); the run guard is released on every terminal path.
 
 ## Storage protocol
+
+**Excel export:** the popup sets `window.__shopeeStatsExtOptions = { xuatExcel: true }` in the MAIN world,
+then injects `xlsx-writer.js` + `content.js`. The run collects one row per product in memory, builds the
+file at the end and downloads it from the Shopee page (Blob + `<a download>`, no `downloads`
+permission). Only `{ ok, tenFile, soDong, lanXuat }` (or `{ ok: false, loi }`) travels on, as the
+`complete` message's sibling field `xuatExcel` → `lastExport` in storage. From the second export on
+the same page load Chrome may ask "download multiple files"; a block is undetectable, so the popup says
+"Đã tạo" (created) and shows a hint when `lanXuat ≥ 2`.
 
 Keys are `STORAGE_KEYS` in `src/utils/loading-state.ts`. `bridge.js` writes the same keys but is plain
 JS, so keep the two in sync by hand. A `loading` state with no `loadingUpdatedAt` update for 60s is
@@ -68,7 +77,8 @@ When a run fails or the numbers look wrong, use the `debug-shopee-api` skill.
 
 ## Rules
 
-- **Privacy:** logs, error diagnostics and storage must never contain order contents. Offsets,
+- **Privacy:** logs, error diagnostics and storage must never contain order contents (product/shop
+  names, variants, order IDs). The single exception is the Excel file the user explicitly exports. Offsets,
   counts, status codes and field names only. Careful: a `JSON.parse` error message quotes the
   response text, so never pass it on. No network requests except to shopee.vn; no analytics.
 - **Chrome Web Store policy:** no obfuscation (minification is fine), no remote code. Changing

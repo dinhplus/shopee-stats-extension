@@ -18,7 +18,8 @@ path, order data written to logs/storage, or a Chrome Web Store policy violation
 
 Check, in this order:
 
-1. **World boundaries.** `shopee-stats.js` runs in the MAIN world after build-time patching: it may
+1. **World boundaries.** `shopee-stats.js` and `public/content/xlsx-writer.js` run in the MAIN world
+   (`shopee-stats.js` after build-time patching): they may
    not use any `chrome.*` API except calls the build rewrites. `public/content/bridge.js` (ISOLATED)
    can use `chrome.storage` / `chrome.runtime` but cannot see the page's JS variables. The popup cannot
    touch the page.
@@ -40,7 +41,9 @@ Check, in this order:
    `details_list`). An `error != 0` inside HTTP 200 must surface as an error. Pagination must terminate:
    an empty page always ends the run, and `next_offset` must move forward.
 
-5. **Privacy.** Logs (`console.*`), error diagnostics (`moTaPhanHoi`) and storage must never include
+5. **Privacy.** Order contents may appear in exactly one place: the Excel file the user exports
+   (built and downloaded inside the Shopee tab). Logs (`console.*`), error diagnostics (`moTaPhanHoi`),
+   messages to the bridge (incl. `xuatExcel` / `lastExport`) and storage must never include
    order contents: product names, addresses, buyer or shop details, raw response bodies. Offsets,
    counts, status codes and field names are fine. Watch for indirect leaks: V8's `JSON.parse` error
    message quotes text from the input, so `error.message` from a parse failure is order data.

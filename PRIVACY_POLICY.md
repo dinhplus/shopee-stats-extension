@@ -1,6 +1,6 @@
 # Privacy Policy for Shopee Thống Kê Chi Tiêu
 
-**Last updated: February 27, 2026**
+**Last updated: December 12, 2026**
 
 ## Overview
 This extension is an unofficial tool not affiliated with, endorsed by, or sponsored by Shopee. It helps users view their own spending statistics on Shopee.vn.
@@ -10,8 +10,12 @@ This extension **does not collect, store, or transmit any personal data** to ext
 
 ## Data Processing
 - All order statistics are processed **locally** on your device
-- Data is only read from Shopee.vn when you explicitly click "Bắt Đầu Thống Kê"
+- Data is only read from Shopee.vn when you explicitly click "Bắt Đầu Thống Kê" or "Xuất Excel"
 - Statistics are stored locally using Chrome's storage API for persistence
+- **Excel export**: when you click "Xuất Excel", the extension also reads each order's ID, shop name,
+  product names and variants, and builds an Excel file **on your device** inside the Shopee tab, which
+  your browser downloads. These details go only into that file: they are not stored by the extension
+  and are never sent anywhere
 - No data is shared with the extension developer or any third parties
 
 ## Permissions Used
@@ -29,9 +33,12 @@ This extension **does not collect, store, or transmit any personal data** to ext
 This extension does not use any third-party services, analytics, or tracking tools.
 
 ## User Data Handling
-- **Data collected**: Order history data (order totals, item counts, dates) from your Shopee account
-- **How it's used**: To calculate and display spending statistics locally
-- **Data retention**: Stored locally until you reset or uninstall the extension
+- **Data collected**: Order history data (order totals, item prices and counts, delivery dates) from
+  your Shopee account; for the Excel export only, also order IDs, shop names, product names and variants
+- **How it's used**: To calculate and display spending statistics locally, and to build the Excel file
+  you asked for on your device
+- **Data retention**: Statistics stored locally until you reset or uninstall the extension; export
+  details are not retained (only the downloaded file, which you control, contains them)
 - **Data sharing**: None - no data leaves your browser
 
 ## Contact

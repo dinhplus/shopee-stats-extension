@@ -14,6 +14,25 @@
     window.__shopeeStatsExtRunning = false;
   }
 
+  // Popup đặt tuỳ chọn này trước khi inject. Đọc một lần: lượt đang chạy bỏ qua các lần inject sau.
+  var tuyChon = window.__shopeeStatsExtOptions || {};
+  var cheDoXuatExcel = tuyChon.xuatExcel === true;
+  // Chế độ xuất Excel: mỗi đơn một nhóm { thoiGian, dong[] }. Chỉ nằm trong bộ nhớ của lượt chạy
+  // này rồi đi thẳng vào file tải về — không bao giờ vào storage, console hay thông báo lỗi.
+  var nhomDonXuat = [];
+
+  var COT_EXCEL = [
+    { tieuDe: 'Mã đơn', kieu: 'text', rong: 18 },
+    { tieuDe: 'Ngày giao', kieu: 'date', rong: 17 },
+    { tieuDe: 'Shop', kieu: 'text', rong: 24 },
+    { tieuDe: 'Sản phẩm', kieu: 'text', rong: 50 },
+    { tieuDe: 'Phân loại', kieu: 'text', rong: 20 },
+    { tieuDe: 'Số lượng', kieu: 'number', rong: 9 },
+    { tieuDe: 'Đơn giá', kieu: 'money', rong: 13 },
+    { tieuDe: 'Thành tiền', kieu: 'money', rong: 14 },
+    { tieuDe: 'Số tiền đã trả', kieu: 'money', rong: 15 }
+  ];
+
   // Initialize variables
   var tongDonHang = 0;
   var tongTienTietKiem = 0;
@@ -111,8 +130,12 @@
             
             let tongTienChuaGiamDonHang = 0;
             let soSanPhamDonHang = 0;
+            let dongXuat = [];
+            let maDon = order['info_card']['order_id'] != null ? String(order['info_card']['order_id']) : null;
+            let thoiGianMs = orderTime ? orderTime.getTime() : null;
             
             order['info_card']['order_list_cards'].forEach(item => {
+              let tenShop = (item['shop_info'] && item['shop_info']['shop_name']) || null;
               item['product_info']['item_groups'].forEach(itemGroups => {
                 itemGroups['items'].forEach(data => {
                   // item_price/order_price là đơn giá; price_before_discount là giá gốc (có thể thiếu hoặc 0)
@@ -123,9 +146,17 @@
                   tongSanPhamDaMua += data['amount'];
                   tongTienChuaGiamDonHang += t5;
                   tongtienhangchuagiam += t5;
+                  if (cheDoXuatExcel) {
+                    dongXuat.push([
+                      maDon, thoiGianMs, tenShop, data['name'] || null, data['model_name'] || null,
+                      data['amount'], donGia / 100000, donGia * data['amount'] / 100000,
+                      dongXuat.length === 0 ? tongTienDonHang : null // tiền đã trả: chỉ dòng đầu của đơn
+                    ]);
+                  }
                 });
               });
             });
+            if (cheDoXuatExcel) nhomDonXuat.push({ thoiGian: thoiGianMs, dong: dongXuat });
             
             // Không có thời gian: không xếp được vào tháng/năm, gom vào nhóm riêng
             if (!orderTime) {
@@ -221,6 +252,8 @@
             
             // Display results
             hienThiBaoCao();
+
+            var ketQuaXuat = cheDoXuatExcel ? xuatFileExcel() : undefined;
             
             // Notify popup that processing is complete
             try {
@@ -236,7 +269,8 @@
                   khongRoThoiGian: khongRoThoiGian,
                   tongtienhangchuagiam: tongtienhangchuagiam,
                   thoiDiemChay: Date.now()
-                }
+                },
+                xuatExcel: ketQuaXuat
               });
             } catch (e) {
               // Extension context might be invalid
@@ -413,6 +447,52 @@
       number = number.replace(rgx, '$1' + delimeter + '$2');
     }
     return number;
+  }
+
+  // Tạo và tải file Excel ngay trên tab Shopee. Trả về kết quả (chỉ tên file, số dòng) cho popup.
+  // Lỗi ở đây không làm mất số liệu thống kê: lượt chạy vẫn gửi 'complete'.
+  function xuatFileExcel() {
+    window.__shopeeStatsExtSoLanXuat = (window.__shopeeStatsExtSoLanXuat || 0) + 1;
+    var lanXuat = window.__shopeeStatsExtSoLanXuat;
+    try {
+      var boTao = window.__shopeeStatsXlsx;
+      if (!boTao) throw new Error('Thiếu bộ tạo file Excel (xlsx-writer.js chưa được nạp).');
+      // Giao mới nhất lên đầu, đơn không có ngày xuống cuối; sort ổn định giữ thứ tự của API
+      var nhom = nhomDonXuat.slice().sort(function (a, b) {
+        if (a.thoiGian === b.thoiGian) return 0;
+        if (a.thoiGian === null) return 1;
+        if (b.thoiGian === null) return -1;
+        return b.thoiGian - a.thoiGian;
+      });
+      var dong = [];
+      nhom.forEach(function (g) { for (var i = 0; i < g.dong.length; i++) dong.push(g.dong[i]); });
+      var tenFile = 'shopee-don-hang-' + ngayDiaPhuong(new Date()) + '.xlsx';
+      taiFile(boTao.taoXlsx(COT_EXCEL, dong, { tenSheet: 'Đơn hàng' }), tenFile);
+      return { ok: true, tenFile: tenFile, soDong: dong.length, lanXuat: lanXuat };
+    } catch (e) {
+      var loi = e && e.message ? e.message : 'Lỗi không xác định';
+      console.error('Không tạo được file Excel:', loi);
+      return { ok: false, loi: loi, lanXuat: lanXuat };
+    }
+  }
+
+  function ngayDiaPhuong(d) {
+    var hai = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + hai(d.getMonth() + 1) + '-' + hai(d.getDate());
+  }
+
+  // Tải qua Blob + <a download> trên chính trang Shopee: không cần quyền "downloads".
+  // Từ lần thứ hai trên cùng trang Chrome có thể hỏi "tải nhiều tệp" (popup sẽ nhắc).
+  function taiFile(bytes, tenFile) {
+    var url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = tenFile;
+    a.style.display = 'none';
+    (document.body || document.documentElement).appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }
 
   function getOrderTime(order) {
